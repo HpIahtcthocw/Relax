@@ -4388,7 +4388,7 @@ def relax_validate_args(args):
                         args.finetune = True
                         args.no_load_optim = True
                         args.no_load_rng = True
-                        if getattr(args, "ref_ckpt_step", None) is not None:
+                        if args.ref_ckpt_step is not None:
                             args.ckpt_step = args.ref_ckpt_step
                 # If is a HF checkpoint, set start_rollout_id to 0 here.
                 args.start_rollout_id = 0

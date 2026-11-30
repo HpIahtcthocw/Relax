@@ -100,7 +100,7 @@ def _resolve_rollout_engine_class(args):
     ``SGLangEngine`` is returned so existing runs are unaffected (design doc
     8.3).
     """
-    class_path = getattr(args, "rollout_engine_class_path", None)
+    class_path = args.rollout_engine_class_path
     if class_path:
         return load_function(class_path)
     return SGLangEngine
@@ -3693,7 +3693,7 @@ class RolloutManager(ReloadableMixin):
                     _record(ScaleOutFailure(ScaleOutFailureCategory.WEIGHT_SYNC_FAILED, f"pause error: {e}"))
                     return False
 
-            pp_size = max(getattr(self.args, "sglang_pp_size", 1), 1)
+            pp_size = max(self.args.sglang_pp_size, 1)
             rollout_gpus_per_engine = max(self.args.rollout_num_gpus_per_engine, 1)
             tp_size = max(rollout_gpus_per_engine // pp_size, 1)
 
@@ -5546,7 +5546,7 @@ def start_rollout_servers(args, pg) -> dict[str, RolloutServer]:
     routers_before = tuple(_LAUNCHED_ROUTER_PROCESSES)
     try:
         servers = _start_rollout_servers_impl(args, pg, groups)
-        if getattr(args, "use_agentic_rollout", False):
+        if args.use_agentic_rollout:
             from relax.agentic.rollout import bind_agentic_router
 
             bind_agentic_router(args.sglang_router_ip, args.sglang_router_port)
@@ -5604,7 +5604,7 @@ def _start_rollout_servers_impl(args, pg, started_groups: list[EngineGroup]) -> 
             and not args.debug_train_only
         )
         if defer_router:
-            if args.rollout_external or getattr(args, "rollout_engine_class_path", None):
+            if args.rollout_external or args.rollout_engine_class_path:
                 raise ValueError("Managed static PD startup requires native, framework-launched SGLang engines")
             if getattr(args, "router_dp_aware", False):
                 raise ValueError("Managed static PD startup does not support DP-aware worker identities")

@@ -104,12 +104,12 @@ def default_reference_r3(args: Any) -> bool:
         and _r3_unsupported_layout(args) is None
         and not is_offline_mode(args)
         and not getattr(args, "debug_train_only", False)
-        and not getattr(args, "load_forge_rollout_data", None)
+        and not args.load_forge_rollout_data
         and getattr(args, "rollout_function_path", "relax.engine.rollout.sglang_rollout.generate_rollout")
         in {"relax.engine.rollout.sglang_rollout.generate_rollout", "relax.agentic.rollout.generate_rollout"}
         and not getattr(args, "custom_generate_function_path", None)
         and not getattr(args, "custom_convert_samples_to_train_data_path", None)
-        and (args.rollout_external or getattr(args, "sglang_pp_size", 1) == 1)
+        and (args.rollout_external or args.sglang_pp_size == 1)
     )
 
 

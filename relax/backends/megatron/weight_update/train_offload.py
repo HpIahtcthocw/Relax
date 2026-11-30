@@ -400,7 +400,7 @@ class MegatronTrainStateOffloader:
         offload."""
         from torch_memory_saver import torch_memory_saver
 
-        margin = max(int(getattr(args, "train_memory_margin_bytes", 0)), 0)
+        margin = max(int(args.train_memory_margin_bytes), 0)
         try:
             torch_memory_saver.memory_margin_bytes = margin
             if margin > 0:

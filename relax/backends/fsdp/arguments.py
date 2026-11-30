@@ -336,7 +336,7 @@ def _validate_art_config(args: Namespace, sampling: dict, errors: List[str]) -> 
         _fail(errors, getattr(args, key, None) != value, f"ART requires {key}={value!r}.")
     _fail(errors, bool(args.fsdp_cpu_offload), "ART requires GPU-resident FSDP shards.")
     _fail(errors, bool(args.use_streaming_dataset), "ART currently requires an eager dataset.")
-    _fail(errors, getattr(args, "max_staleness", 0) != 0, "ART currently requires max_staleness=0.")
+    _fail(errors, args.max_staleness != 0, "ART currently requires max_staleness=0.")
     _fail(
         errors,
         float(getattr(args, "generative_kl_coef", 0.0) or 0.0) != 0,
