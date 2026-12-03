@@ -254,7 +254,7 @@ def _resolve_chunk_size() -> int:
         args = get_args()
     except Exception:
         args = None
-    cs = int(args.sft_logits_chunk_size or 1024) if args is not None else 1024
+    cs = int(getattr(args, "sft_logits_chunk_size", 1024) or 1024) if args is not None else 1024
     return cs if cs > 0 else 1024
 
 
@@ -272,7 +272,7 @@ def _chunked_mtp_enabled() -> bool:
         return False
     if args is None:
         return False
-    return bool(getattr(args, "enable_mtp_training", False)) and bool(args.sft_chunked_logits)
+    return bool(getattr(args, "enable_mtp_training", False)) and bool(getattr(args, "sft_chunked_logits", False))
 
 
 def _main_update_token_normalization_enabled() -> bool:

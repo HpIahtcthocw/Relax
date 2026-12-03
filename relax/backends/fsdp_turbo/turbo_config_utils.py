@@ -247,7 +247,7 @@ def validate_fsdp_turbo_args(args) -> None:
     if not is_sft:
         if args.rollout_external:
             problems.append("fsdp_turbo RL requires local policy engines; --rollout-external is not supported")
-        if int(args.sglang_pp_size or 1) != 1:
+        if int(getattr(args, "sglang_pp_size", 1) or 1) != 1:
             problems.append("fsdp_turbo weight synchronization requires --sglang-pp-size 1")
         if int(getattr(args, "sglang_dp_size", 1) or 1) != 1:
             problems.append("fsdp_turbo weight synchronization requires --sglang-dp-size 1")
