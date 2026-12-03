@@ -19,6 +19,17 @@ from relax.utils.env import Envs
 from relax.utils.logging_utils import get_logger
 
 
+try:
+    import orjson
+
+    def _dumps_to_bytes(payload: dict) -> bytes:
+        return orjson.dumps(payload, option=orjson.OPT_SERIALIZE_NUMPY)
+except ImportError:  # pragma: no cover - orjson is normally available via sglang
+
+    def _dumps_to_bytes(payload: dict) -> bytes:
+        return json.dumps(payload).encode("utf-8")
+
+
 logger = get_logger(__name__)
 
 MAX_RETRIES = 6
@@ -34,9 +45,17 @@ class PostObservation:
 post_observation: ContextVar[PostObservation | None] = ContextVar("post_observation", default=None)
 
 
+def aiohttp_json_post_kwargs(payload: dict) -> dict:
+    """Send pre-encoded JSON bytes with aiohttp."""
+    return {
+        "data": _dumps_to_bytes(payload),
+        "headers": {"Content-Type": "application/json"},
+    }
+
+
 def router_routing_policies(args: Namespace) -> tuple[str | None, ...]:
     """Return the policies used by the primary model's router."""
-    policy = args.sglang_router_policy or getattr(args, "router_policy", None)
+    policy = getattr(args, "sglang_router_policy", None) or getattr(args, "router_policy", None)
     has_pd = getattr(args, "_sglang_router_pd_disaggregation", getattr(args, "prefill_num_servers", None) is not None)
     if has_pd:
         return (

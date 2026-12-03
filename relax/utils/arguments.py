@@ -470,6 +470,11 @@ def get_slime_extra_args_provider(add_custom_arguments=None):
                 ),
             )
             parser.add_argument(
+                "--keep-train-process-groups",
+                action="store_true",
+                help="Keep Megatron Actor training communication groups across Colocate steps with selective offload.",
+            )
+            parser.add_argument(
                 "--disable-weights-backuper",
                 action="store_false",
                 dest="enable_weights_backuper",
@@ -740,6 +745,11 @@ def get_slime_extra_args_provider(add_custom_arguments=None):
                 "--sft-wholepack",
                 action="store_true",
                 help="Enable the reviewed 64-GPU Qwen3.5 wholepack scheduling policy explicitly.",
+            )
+            parser.add_argument(
+                "--qwen38-sft-mok-packing",
+                action="store_true",
+                help="Use the patched Qwen3.8 Megatron Bridge layout with 32-row MoK MXFP8 tiles per CP shard.",
             )
             parser.add_argument(
                 "--sft-packing-strategy",
@@ -1154,6 +1164,17 @@ def get_slime_extra_args_provider(add_custom_arguments=None):
                 ),
             )
             # update weight
+            parser.add_argument(
+                "--use-direct-gpu-weight-sync",
+                action="store_true",
+                help=(
+                    "In colocate mode, sync rollout weights directly from actor GPU weights "
+                    "while backing them up to CPU. If the actor passes startup checks, its workers "
+                    "use selective offload for the run. If receivers lack support at startup, weight sync "
+                    "falls back to the original path with selective offload. After direct sync is enabled, "
+                    "losing receiver support on reconnect raises an error."
+                ),
+            )
             parser.add_argument(
                 "--update-weight-buffer-size",
                 type=int,
@@ -3217,6 +3238,9 @@ def _parse_args_impl(add_custom_arguments=None, *, model_source=None):
 
     relax_validate_args(args)
 
+    if args.train_backend != "megatron" and args.keep_train_process_groups:
+        raise ValueError("--keep-train-process-groups requires --train-backend megatron")
+
     if args.train_backend == "fsdp":
         from relax.backends.fsdp.arguments import validate_generative_config
 
@@ -3406,7 +3430,7 @@ def _supports_mtp_repeated_layer(args=None) -> bool:
 
 def _normalize_mtp_only_training_args(args) -> None:
     """Resolve the public MTP-only mode into existing training primitives."""
-    if not getattr(args, "mtp_only_training", False):
+    if not args.mtp_only_training:
         return
 
     if not is_sft_mode(args):
@@ -3467,7 +3491,7 @@ def _validate_sft_epoch_eval_args(args) -> None:
     if epoch_interval and getattr(args, "global_batch_size", None) != getattr(args, "rollout_batch_size", None):
         raise ValueError("Epoch intervals require rollout_batch_size == global_batch_size for SFT.")
     if (
-        getattr(args, "sft_predict_interval", None)
+        args.sft_predict_interval
         or getattr(args, "debug_train_only", False)
         or getattr(args, "debug_rollout_only", False)
         or getattr(args, "load_debug_rollout_data", None) is not None
@@ -3476,7 +3500,7 @@ def _validate_sft_epoch_eval_args(args) -> None:
 
 
 def _validate_sft_mask_reasoning_args(args) -> None:
-    if not getattr(args, "sft_mask_reasoning", False):
+    if not args.sft_mask_reasoning:
         return
     if (
         not is_sft_mode(args)
@@ -3489,7 +3513,7 @@ def _validate_sft_mask_reasoning_args(args) -> None:
 
 def _validate_cpt_args(args) -> None:
     if getattr(args, "sft_training_mode", "sft") != "cpt":
-        if getattr(args, "sft_cpt_template", "raw") != "raw":
+        if args.sft_cpt_template != "raw":
             raise ValueError("--sft-cpt-template requires --sft-training-mode cpt.")
         return
     if not is_sft_mode(args) or args.task_type != "causal_lm":
@@ -3498,19 +3522,19 @@ def _validate_cpt_args(args) -> None:
         "--label-key": args.label_key,
         "--eval-label-key": args.eval_label_key,
         "--multimodal-keys": getattr(args, "multimodal_keys", None),
-        "--conversation-key-map": getattr(args, "conversation_key_map", None),
-        "--system-prompt": getattr(args, "system_prompt", None),
+        "--conversation-key-map": args.conversation_key_map,
+        "--system-prompt": args.system_prompt,
         "--tool-key": args.tool_key,
         "--eval-tool-key": args.eval_tool_key,
-        "--apply-chat-template-kwargs": getattr(args, "apply_chat_template_kwargs", None),
-        "--sft-loss-last-turn-only": getattr(args, "sft_loss_last_turn_only", False),
-        "--sft-ignore-empty-think": getattr(args, "sft_ignore_empty_think", False),
-        "--sft-mask-reasoning": getattr(args, "sft_mask_reasoning", False),
-        "--sft-predict-interval": getattr(args, "sft_predict_interval", None),
+        "--apply-chat-template-kwargs": args.apply_chat_template_kwargs,
+        "--sft-loss-last-turn-only": args.sft_loss_last_turn_only,
+        "--sft-ignore-empty-think": args.sft_ignore_empty_think,
+        "--sft-mask-reasoning": args.sft_mask_reasoning,
+        "--sft-predict-interval": args.sft_predict_interval,
         "--custom-dataset-class": getattr(args, "custom_dataset_class_path", None),
-        "--sft-oversize-strategy custom": getattr(args, "sft_oversize_strategy", None) == "custom",
+        "--sft-oversize-strategy custom": args.sft_oversize_strategy == "custom",
     }
-    if getattr(args, "sft_cpt_template", "raw") == "multimodal":
+    if args.sft_cpt_template == "multimodal":
         for name in ("--multimodal-keys", "--conversation-key-map", "--apply-chat-template-kwargs"):
             incompatible.pop(name)
     enabled = [name for name, value in incompatible.items() if value]
@@ -3519,7 +3543,7 @@ def _validate_cpt_args(args) -> None:
 
 
 def _normalize_sft_max_in_flight_steps(args, is_offline: bool) -> None:
-    sft_max_in_flight_steps = getattr(args, "sft_max_in_flight_steps", None)
+    sft_max_in_flight_steps = args.sft_max_in_flight_steps
     if sft_max_in_flight_steps is None:
         return
 
@@ -3533,7 +3557,7 @@ def _normalize_sft_max_in_flight_steps(args, is_offline: bool) -> None:
 def _normalize_sft_tq_timeout(args, is_offline: bool) -> None:
     if not is_offline:
         return
-    timeout = getattr(args, "sft_tq_timeout_minutes", None)
+    timeout = args.sft_tq_timeout_minutes
     if timeout is None:
         args.sft_tq_timeout_minutes = args.distributed_timeout_minutes
     elif timeout <= 0:
@@ -3660,7 +3684,7 @@ def _validate_reinforce_plus_plus_args(args, is_offline: bool) -> None:
     if estimator not in variants:
         return
 
-    if not getattr(args, "normalize_advantages", False):
+    if not args.normalize_advantages:
         raise ValueError(f"--advantage-estimator {estimator} requires --normalize-advantages.")
     if args.fully_async or args.hybrid:
         raise ValueError(
@@ -3677,7 +3701,7 @@ def _validate_reinforce_plus_plus_args(args, is_offline: bool) -> None:
             "--calculate-per-token-loss is not supported."
         )
 
-    kl_coef = getattr(args, "kl_coef", 0.0)
+    kl_coef = args.kl_coef
     kl_loss_coef = args.kl_loss_coef
     kl_loss_type = args.kl_loss_type
     use_kl_loss = args.use_kl_loss
@@ -3695,7 +3719,7 @@ def _validate_reinforce_plus_plus_args(args, is_offline: bool) -> None:
 
     if getattr(args, "n_samples_per_prompt", 1) <= 1:
         raise ValueError("reinforce_plus_plus_baseline requires --n-samples-per-prompt > 1.")
-    if getattr(args, "custom_reward_post_process_path", None) is not None:
+    if args.custom_reward_post_process_path is not None:
         raise ValueError(
             "reinforce_plus_plus_baseline freezes inclusive group-mean centering; "
             "--custom-reward-post-process-path is not supported."
@@ -3718,7 +3742,7 @@ def _validate_reinforce_plus_plus_args(args, is_offline: bool) -> None:
         )
     if kl_loss_type != "k2":
         raise ValueError("reinforce_plus_plus_baseline requires --kl-loss-type k2.")
-    if getattr(args, "use_unbiased_kl", False):
+    if args.use_unbiased_kl:
         raise ValueError(
             "reinforce_plus_plus_baseline uses the plain k2 estimator; --use-unbiased-kl is not supported."
         )
@@ -3794,7 +3818,7 @@ def validate_kl_coefficients(args: argparse.Namespace) -> None:
 def _normalize_sync_ppo_kl_args(args) -> bool:
     """Disable KL options that have no ref-logprob producer in sync PPO."""
     is_sync_ppo = getattr(args, "use_critic", False) and not args.fully_async and not args.hybrid
-    if not is_sync_ppo or (not args.use_kl_loss and getattr(args, "kl_coef", 0.0) == 0):
+    if not is_sync_ppo or (not args.use_kl_loss and args.kl_coef == 0):
         return False
 
     args.use_kl_loss = False
@@ -4014,7 +4038,7 @@ def derive_global_batch_size(args, *, enforce_consistency: bool = True) -> None:
     ``1`` should get a global batch of ``rollout * n``, but the validator saw
     the stale value derived from 4 and refused it.
     """
-    if getattr(args, "num_steps_per_rollout", None) is None:
+    if args.num_steps_per_rollout is None:
         return
     global_batch_size = args.rollout_batch_size * args.n_samples_per_prompt // args.num_steps_per_rollout
     if enforce_consistency and args.global_batch_size is not None:
@@ -4179,6 +4203,11 @@ def _configure_rollout_only_gpus(args: argparse.Namespace) -> None:
 
 
 def relax_validate_args(args):
+    if getattr(args, "qwen38_sft_mok_packing", False) and (
+        args.train_backend != "megatron" or args.megatron_to_hf_mode != "bridge" or args.custom_model_provider_path
+    ):
+        raise ValueError("--qwen38-sft-mok-packing requires the built-in patched Qwen3.8 Megatron Bridge provider")
+
     # Backward compatibility: old scripts may pass --enable-gloo-process-groups
     if not hasattr(args, "use_gloo_process_groups"):
         args.use_gloo_process_groups = getattr(args, "enable_gloo_process_groups", False)
@@ -4296,14 +4325,14 @@ def relax_validate_args(args):
             "whereas 'partial_rollout' introduces partial off-policy behavior. These two features are mutually exclusive."
         )
 
-    if getattr(args, "use_rollout_mm_embedding_replay", False):
+    if args.use_rollout_mm_embedding_replay:
         from relax.distributed.replay_manager.core import enable_reference_replay
         from relax.distributed.replay_manager.validation import validate_mm_embedding_replay_args
 
         enable_reference_replay()
         validate_mm_embedding_replay_args(args, is_offline=is_offline)
 
-    if getattr(args, "use_rollout_indexer_replay", False):
+    if args.use_rollout_indexer_replay:
         unsupported = []
         if is_offline:
             unsupported.append(f"offline training ({args.loss_type})")
@@ -4360,7 +4389,7 @@ def relax_validate_args(args):
     validate_opd_args(args, is_offline=is_offline, log=logger)
 
     # ART resolves the committed DCP iteration and next cursor in its backend.
-    sampling_config = getattr(args, "sampling_config", None)
+    sampling_config = args.sampling_config
     native_art = (
         args.train_backend == "fsdp"
         and isinstance(sampling_config, dict)
@@ -4429,13 +4458,11 @@ def relax_validate_args(args):
     if args.save_interval is not None:
         assert args.save is not None, "'--save' is required when save_interval is set."
 
-    if getattr(args, "sft_predict_interval", None) is not None:
+    if args.sft_predict_interval is not None:
         assert is_sft_mode(args), "--sft-predict-interval is only meaningful under --loss-type sft."
         assert args.sft_predict_interval > 0, "--sft-predict-interval must be positive."
         assert args.save is not None, "--sft-predict-interval requires --save (predictions land in <save>/predict/)."
-        has_eval_source = bool(getattr(args, "eval_prompt_data", None)) or (
-            getattr(args, "eval_size", None) is not None
-        )
+        has_eval_source = bool(args.eval_prompt_data) or (args.eval_size is not None)
         assert has_eval_source, (
             "--sft-predict-interval requires either --eval-prompt-data or --eval-size "
             "(the predict pass reuses the SFT eval data source)."
@@ -4532,7 +4559,7 @@ def relax_validate_args(args):
         if args.log_probs_max_tokens_per_gpu is None:
             args.log_probs_max_tokens_per_gpu = args.max_tokens_per_gpu
 
-        data_pad_size_multiplier = getattr(args, "data_pad_size_multiplier", 128)
+        data_pad_size_multiplier = args.data_pad_size_multiplier
         assert data_pad_size_multiplier > 0, "--data-pad-size-multiplier must be positive."
         tp_size = getattr(args, "tensor_model_parallel_size", 1)
         local_pad_size = tp_size * data_pad_size_multiplier
@@ -4598,7 +4625,7 @@ def relax_validate_args(args):
         # run's streams across many roots. The suffix separates launches
         # started in the same second, even when they share an output root.
         args.agentic_obs_run_id = f"{time.strftime('run_%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:12]}"
-    elif getattr(args, "dump_agentic_obs_media", False):
+    elif args.dump_agentic_obs_media:
         # The media flag only modifies a dump that is not happening. Say so,
         # rather than letting the operator wait for images that never appear.
         logger.warning("--dump-agentic-obs-media is set but --dump-agentic-obs is not; nothing will be written.")
@@ -4832,7 +4859,7 @@ def relax_validate_args(args):
     if args.offload_train and not getattr(args, "selective_offload", False):
         alloc_conf_sources = {
             **{name: os.environ.get(name, "") for name in ("PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF")},
-            **{key: str(value) for key, value in getattr(args, "train_env_vars", {}).items()},
+            **{key: str(value) for key, value in args.train_env_vars.items()},
         }
         for name, value in alloc_conf_sources.items():
             if "expandable_segments:True" in value:
@@ -4920,6 +4947,13 @@ def relax_validate_args(args):
     # Custom YAML is applied late and may override any checkpoint or MTP option, so
     # validate these modes only after those overrides settle.
     validate_save_lora_only_args(args)
+    if (
+        not args.debug_rollout_only
+        and getattr(args, "custom_megatron_init_path", None) == "relax.backends.megatron.async_checkpoint.install"
+    ):
+        from relax.backends.megatron.async_checkpoint import validate_args as validate_async_checkpoint_args
+
+        validate_async_checkpoint_args(args)
     _normalize_mtp_detach_paths(args)
     _normalize_mtp_only_training_args(args)
 

@@ -75,6 +75,12 @@ def test_sft_invalid_multimodal_strategy_option(arguments_module, argv, expected
 
 def _opd_args() -> SimpleNamespace:
     return SimpleNamespace(
+        generation_task=None,
+        mtp_only_training=False,
+        custom_rm_path=None,
+        preference_max_length=1024,
+        preference_max_completion_length=512,
+        ref_update_interval=None,
         ref_ckpt_step=None,
         loss_type="grpo",
         lora_rank=0,
@@ -128,6 +134,18 @@ def _opd_args() -> SimpleNamespace:
         eval_interval=None,
         eval_size=None,
         custom_dataset_class_path=None,
+        sampling_config=None,
+        dump_agentic_obs_media=False,
+        apply_chat_template_kwargs={},
+        conversation_key_map=None,
+        custom_reward_post_process_path=None,
+        sft_cpt_template="raw",
+        sft_ignore_empty_think=False,
+        sft_loss_last_turn_only=False,
+        sft_mask_reasoning=False,
+        system_prompt=None,
+        train_env_vars={},
+        use_unbiased_kl=False,
         save_interval=None,
         save_lora_only=False,
         save=None,
@@ -170,6 +188,7 @@ def _opd_args() -> SimpleNamespace:
         rollout_function_path="relax.engine.rollout.generate_rollout",
         eval_function_path=None,
         num_steps_per_rollout=None,
+        data_pad_size_multiplier=128,
         over_sampling_batch_size=None,
         num_epoch=None,
         num_rollout=1,
@@ -199,6 +218,8 @@ def _opd_args() -> SimpleNamespace:
         save_hf_fp8_quant_mode="block",
         save_hf_fp8_block_size=None,
         save_hf_post_hook_path=None,
+        use_rollout_indexer_replay=False,
+        use_rollout_mm_embedding_replay=False,
     )
 
 
